@@ -7,35 +7,129 @@ require_once __DIR__ . "/config/db.php";
 
 $currentUserId = $_SESSION["user_id"] ?? 0;
 
+// GET параметрлерін алу
 $search = trim($_GET["search"] ?? "");
 $type = $_GET["type"] ?? "";
+$category = $_GET["category"] ?? "";
+$date = $_GET["date"] ?? "";
+$sort = $_GET["sort"] ?? "newest";
 
-$sql = "SELECT reports.*, categories.name AS category_name
-        FROM reports
-        JOIN categories ON reports.category_id = categories.id
-        WHERE (
-            reports.title LIKE :search1
-            OR reports.description LIKE :search2
-            OR reports.location LIKE :search3
-        )";
+// Санаттарды алу
+$categoryStmt = $pdo->query(
+    "SELECT id, name FROM categories ORDER BY name ASC"
+);
+$categories = $categoryStmt->fetchAll(PDO::FETCH_ASSOC);
 
-if (in_array($type, ["lost", "found"], true)) {
-    $sql .= " AND reports.type = :type";
+// Сұрыптау түрін тексеру
+if (!in_array($sort, ["newest", "oldest"], true)) {
+    $sort = "newest";
 }
 
-$sql .= " ORDER BY reports.created_at DESC";
+// Пагинация
+$limit = 6;
+$page = max(1, (int)($_GET["page"] ?? 1));
+$offset = ($page - 1) * $limit;
+
+// WHERE шарттары
+$where = [];
+$params = [];
+
+// Іздеу
+if ($search !== "") {
+    $where[] = "(
+        reports.title LIKE :search1
+        OR reports.description LIKE :search2
+        OR reports.location LIKE :search3
+    )";
+
+    $searchValue = "%" . $search . "%";
+
+    $params[":search1"] = $searchValue;
+    $params[":search2"] = $searchValue;
+    $params[":search3"] = $searchValue;
+}
+
+// Жоғалған немесе табылған зат
+if (in_array($type, ["lost", "found"], true)) {
+    $where[] = "reports.type = :type";
+    $params[":type"] = $type;
+}
+
+// Санат бойынша сүзу
+if ($category !== "" && ctype_digit((string)$category)) {
+    $where[] = "reports.category_id = :category";
+    $params[":category"] = (int)$category;
+}
+
+// Дата бойынша сүзу
+if (
+    $date !== "" &&
+    preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)
+) {
+    $dateObject = DateTime::createFromFormat("!Y-m-d", $date);
+
+    if ($dateObject && $dateObject->format("Y-m-d") === $date) {
+        $where[] = "reports.event_date = :date";
+        $params[":date"] = $date;
+    }
+}
+
+// WHERE бөлігін құрастыру
+$whereSQL = "";
+
+if (!empty($where)) {
+    $whereSQL = " WHERE " . implode(" AND ", $where);
+}
+
+// Барлық нәтижелер санын есептеу
+$countSQL = "
+    SELECT COUNT(*)
+    FROM reports
+    JOIN categories ON reports.category_id = categories.id
+    $whereSQL
+";
+
+$countStmt = $pdo->prepare($countSQL);
+
+foreach ($params as $key => $value) {
+    $countStmt->bindValue($key, $value);
+}
+
+$countStmt->execute();
+
+$totalReports = (int)$countStmt->fetchColumn();
+
+// Жалпы бет санын есептеу
+$totalPages = (int)ceil($totalReports / $limit);
+
+if ($totalPages > 0 && $page > $totalPages) {
+    $page = $totalPages;
+    $offset = ($page - 1) * $limit;
+}
+
+// Сұрыптау
+$orderSQL = ($sort === "oldest")
+    ? "reports.created_at ASC"
+    : "reports.created_at DESC";
+
+// Хабарландыруларды алу
+$sql = "
+    SELECT reports.*, categories.name AS category_name
+    FROM reports
+    JOIN categories ON reports.category_id = categories.id
+    $whereSQL
+    ORDER BY $orderSQL
+    LIMIT :limit OFFSET :offset
+";
 
 $stmt = $pdo->prepare($sql);
 
-$searchValue = "%" . $search . "%";
-
-$stmt->bindValue(":search1", $searchValue);
-$stmt->bindValue(":search2", $searchValue);
-$stmt->bindValue(":search3", $searchValue);
-
-if (in_array($type, ["lost", "found"], true)) {
-    $stmt->bindValue(":type", $type);
+foreach ($params as $key => $value) {
+    $stmt->bindValue($key, $value);
 }
+
+$stmt->bindValue(":limit", $limit, PDO::PARAM_INT);
+$stmt->bindValue(":offset", $offset, PDO::PARAM_INT);
 
 $stmt->execute();
 
@@ -49,11 +143,19 @@ $lostReports = array_filter($reports, function ($report) {
 $foundReports = array_filter($reports, function ($report) {
     return $report["type"] === "found";
 });
+
+// Бет ауыстырғанда сүзгілерді сақтау
+function pageUrl($pageNumber) {
+    $params = $_GET;
+    $params["page"] = $pageNumber;
+
+    return "index.php?" . http_build_query($params) . "#reports";
+}
 ?>
 
 <?php include __DIR__ . "/includes/header.php"; ?>
 
-<!-- БАСТЫ БЕТТІҢ БАС БӨЛІГІ -->
+<!-- БАСТЫ БӨЛІМ -->
 <section class="hero">
     <p class="eyebrow">Тапқаныңды қайтар, жоғалтқаныңды тап!</p>
 
@@ -65,6 +167,7 @@ $foundReports = array_filter($reports, function ($report) {
     </p>
 
     <form class="search-form" method="GET" action="index.php">
+
         <input
             type="search"
             name="search"
@@ -73,11 +176,14 @@ $foundReports = array_filter($reports, function ($report) {
         >
 
         <button type="submit">Іздеу</button>
+
     </form>
 
     <div class="filters">
         <a href="index.php">Барлығы</a>
+
         <a href="index.php?type=lost">Жоғалған заттар</a>
+
         <a href="index.php?type=found">Табылған заттар</a>
     </div>
 </section>
@@ -97,6 +203,76 @@ $foundReports = array_filter($reports, function ($report) {
             + Хабарландыру қосу
         </a>
     </div>
+
+    <!-- СҮЗУ ЖӘНЕ СҰРЫПТАУ -->
+    <form method="GET" action="index.php" class="filter-form">
+
+        <input
+            type="hidden"
+            name="search"
+            value="<?= htmlspecialchars($search, ENT_QUOTES, "UTF-8") ?>"
+        >
+
+        <input
+            type="hidden"
+            name="type"
+            value="<?= htmlspecialchars($type, ENT_QUOTES, "UTF-8") ?>"
+        >
+
+        <div>
+            <label for="category">Санат бойынша:</label>
+
+            <select name="category" id="category">
+                <option value="">Барлық санаттар</option>
+
+                <?php foreach ($categories as $cat): ?>
+                    <option
+                        value="<?= (int)$cat["id"] ?>"
+                        <?= (string)$category === (string)$cat["id"] ? "selected" : "" ?>
+                    >
+                        <?= htmlspecialchars($cat["name"], ENT_QUOTES, "UTF-8") ?>
+                    </option>
+                <?php endforeach; ?>
+
+            </select>
+        </div>
+
+        <div>
+            <label for="date">Дата бойынша:</label>
+
+            <input
+                type="date"
+                name="date"
+                id="date"
+                value="<?= htmlspecialchars($date, ENT_QUOTES, "UTF-8") ?>"
+            >
+        </div>
+
+        <div>
+            <label for="sort">Сұрыптау:</label>
+
+            <select name="sort" id="sort">
+
+                <option value="newest" <?= $sort === "newest" ? "selected" : "" ?>>
+                    Жаңадан ескіге
+                </option>
+
+                <option value="oldest" <?= $sort === "oldest" ? "selected" : "" ?>>
+                    Ескіден жаңасына
+                </option>
+
+            </select>
+        </div>
+
+        <button type="submit">Қолдану</button>
+
+        <a href="index.php">Тазалау</a>
+
+    </form>
+
+    <p class="results-info">
+        Табылған хабарландыру саны: <strong><?= $totalReports ?></strong>
+    </p>
 
     <!-- ЖОҒАЛҒАН ЗАТТАР -->
     <section class="report-group lost-group">
@@ -158,7 +334,9 @@ $foundReports = array_filter($reports, function ($report) {
                         </div>
 
                         <?php if ((int)$report["user_id"] === (int)$currentUserId): ?>
+
                             <div class="card-actions">
+
                                 <a href="edit.php?id=<?= (int)$report["id"] ?>">
                                     Өңдеу
                                 </a>
@@ -169,7 +347,9 @@ $foundReports = array_filter($reports, function ($report) {
                                 >
                                     Жою
                                 </a>
+
                             </div>
+
                         <?php endif; ?>
 
                     </article>
@@ -241,7 +421,9 @@ $foundReports = array_filter($reports, function ($report) {
                         </div>
 
                         <?php if ((int)$report["user_id"] === (int)$currentUserId): ?>
+
                             <div class="card-actions">
+
                                 <a href="edit.php?id=<?= (int)$report["id"] ?>">
                                     Өңдеу
                                 </a>
@@ -252,7 +434,9 @@ $foundReports = array_filter($reports, function ($report) {
                                 >
                                     Жою
                                 </a>
+
                             </div>
+
                         <?php endif; ?>
 
                     </article>
@@ -263,6 +447,38 @@ $foundReports = array_filter($reports, function ($report) {
 
         </div>
     </section>
+
+    <!-- ПАГИНАЦИЯ -->
+    <?php if ($totalPages > 1): ?>
+
+        <div class="pagination">
+
+            <?php if ($page > 1): ?>
+                <a href="<?= htmlspecialchars(pageUrl($page - 1), ENT_QUOTES, "UTF-8") ?>">
+                    « Алдыңғы
+                </a>
+            <?php endif; ?>
+
+            <?php for ($i = 1; $i <= $totalPages; $i++): ?>
+
+                <a
+                    href="<?= htmlspecialchars(pageUrl($i), ENT_QUOTES, "UTF-8") ?>"
+                    class="<?= $i === $page ? "active" : "" ?>"
+                >
+                    <?= $i ?>
+                </a>
+
+            <?php endfor; ?>
+
+            <?php if ($page < $totalPages): ?>
+                <a href="<?= htmlspecialchars(pageUrl($page + 1), ENT_QUOTES, "UTF-8") ?>">
+                    Келесі »
+                </a>
+            <?php endif; ?>
+
+        </div>
+
+    <?php endif; ?>
 
 </main>
 

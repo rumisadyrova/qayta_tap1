@@ -1,6 +1,4 @@
 
-/* ===== ЖАЛПЫ БАПТАУЛАР ===== */
-
 * {
     margin: 0;
     padding: 0;
@@ -9,7 +7,20 @@
 
 body {
     font-family: Arial, sans-serif;
-    background: #f5f3fa;
+
+    background-color: #f5f3fa;
+    background-image:
+        linear-gradient(
+            rgba(15, 35, 37, 0.45),
+            rgba(15, 35, 37, 0.45)
+        ),
+        url("assets/images/qaytatap-bg.jpeg");
+
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-attachment: fixed;
+
     color: #302b3a;
     line-height: 1.6;
 }
@@ -61,17 +72,21 @@ body > header nav a:hover {
 
 .hero {
     width: 100%;
-    min-height: 400px;
-    padding: 75px 20px 65px;
+    min-height: 600px;
+    padding: 75px 8%;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    align-items: center;
-    text-align: center;
+    align-items: flex-start;
+    text-align: left;
+
+    background: transparent;
+    color: white;
 }
 
 .eyebrow {
     margin-bottom: 15px;
+    color: white;
 }
 
 .hero h1 {
@@ -79,6 +94,7 @@ body > header nav a:hover {
     margin-bottom: 20px;
     font-size: clamp(32px, 5vw, 52px);
     line-height: 1.2;
+    color: white;
 }
 
 .hero h1 span {
@@ -87,7 +103,8 @@ body > header nav a:hover {
 
 .hero-text {
     max-width: 650px;
-    margin: 0 auto 25px;
+    margin: 0 0 25px;
+    color: white;
 }
 
 
@@ -128,7 +145,13 @@ body > header nav a:hover {
     padding: 8px 18px;
     border-radius: 25px;
     text-decoration: none;
-    color: #4b4355;
+    color: white;
+    font-weight: 600;
+    transition: 0.3s;
+}
+
+.filters a:hover {
+    color: #d8c5f5;
 }
 
 
@@ -428,6 +451,7 @@ button:hover {
     }
 
     .hero {
+        min-height: 500px;
         padding: 50px 18px;
     }
 
@@ -473,4 +497,95 @@ button:hover {
         grid-template-columns: 1fr;
         gap: 25px;
     }
+}
+
+/* ===== ХАБАРЛАНДЫРУЛАР ТАҚЫРЫБЫ ===== */
+
+.reports-heading h1 {
+    color: white;
+}
+
+.reports-heading p {
+    color: white;
+}
+
+
+/* 13-АПТА: СҮЗГІЛЕР */
+.filter-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 15px;
+    margin: 25px 0;
+    padding: 20px;
+    background: rgba(255, 255, 255, 0.95);
+    border-radius: 12px;
+}
+
+.filter-form div {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.filter-form label {
+    font-weight: 600;
+    color: #302b3a;
+}
+
+.filter-form select,
+.filter-form input {
+    padding: 11px;
+    border: 1px solid #d8d1e3;
+    border-radius: 7px;
+    font-size: 14px;
+}
+
+.filter-form button {
+    padding: 11px 20px;
+    border: none;
+    border-radius: 7px;
+    background: #7651a8;
+    color: white;
+    cursor: pointer;
+}
+
+.filter-form > a {
+    padding: 11px 15px;
+    color: #7651a8;
+    text-decoration: none;
+}
+
+.results-info {
+    color: white;
+    margin-bottom: 20px;
+}
+
+/* ПАГИНАЦИЯ */
+.pagination {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 35px 0;
+}
+
+.pagination a {
+    padding: 10px 15px;
+    border-radius: 7px;
+    background: white;
+    color: #7651a8;
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.pagination a.active {
+    background: #7651a8;
+    color: white;
+}
+
+.pagination a:hover {
+    background: #d8c5f5;
+    color: #302b3a;
 }
