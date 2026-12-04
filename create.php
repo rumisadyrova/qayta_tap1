@@ -1,7 +1,10 @@
-
 <?php
-session_start();
 
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
+// Жүйеге кірмеген пайдаланушыны тексеру
 if (!isset($_SESSION["user_id"])) {
     header("Location: login.php");
     exit;
@@ -9,92 +12,240 @@ if (!isset($_SESSION["user_id"])) {
 
 require_once __DIR__ . "/config/db.php";
 
-$message = "";
+$userId = (int) $_SESSION["user_id"];
 
+$message = "";
+$messageType = "";
+
+$title = "";
+$description = "";
+$type = "";
+$location = "";
+$event_date = "";
+$category_id = 0;
+
+// CSRF токенін жасау
+if (empty($_SESSION["csrf_token"])) {
+    $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
+}
+
+// POST сұранысын өңдеу
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
+
     $title = trim($_POST["title"] ?? "");
     $description = trim($_POST["description"] ?? "");
     $type = $_POST["type"] ?? "";
     $location = trim($_POST["location"] ?? "");
-    $event_date = $_POST["event_date"] ?? "";
-    $category_id = (int)($_POST["category_id"] ?? 0);
+    $event_date = trim($_POST["event_date"] ?? "");
+    $category_id = filter_input(INPUT_POST, "category_id", FILTER_VALIDATE_INT) ?: 0;
 
+    $csrfToken = $_POST["csrf_token"] ?? "";
+
+    // CSRF тексеру
     if (
+        !is_string($csrfToken) ||
+        empty($_SESSION["csrf_token"]) ||
+        !hash_equals($_SESSION["csrf_token"], $csrfToken)
+    ) {
+        $message = "Қауіпсіздік қатесі. Бетті қайта жүктеңіз.";
+        $messageType = "error";
+    }
+
+    // Міндетті өрістерді тексеру
+    elseif (
         $title === "" ||
         $location === "" ||
         !in_array($type, ["lost", "found"], true) ||
         $category_id < 1
     ) {
         $message = "Барлық міндетті өрістерді дұрыс толтырыңыз.";
-    } else {
-        $stmt = $pdo->prepare(
-            "INSERT INTO reports
-            (user_id, category_id, title, description,
-             type, location, event_date)
-            VALUES (?, ?, ?, ?, ?, ?, ?)"
-        );
+        $messageType = "error";
+    }
 
-        $stmt->execute([
-            $_SESSION["user_id"],
-            $category_id,
-            $title,
-            $description,
-            $type,
-            $location,
-            $event_date !== "" ? $event_date : null
+    // Мәтін ұзындығын тексеру
+    elseif (
+        mb_strlen($title, "UTF-8") > 200 ||
+        mb_strlen($description, "UTF-8") > 2000 ||
+        mb_strlen($location, "UTF-8") > 255
+    ) {
+        $message = "Енгізілген мәтіннің ұзындығы рұқсат етілген шектен асты.";
+        $messageType = "error";
+    }
+
+    // Күнді тексеру
+    elseif ($event_date !== "") {
+
+        $dateObject = DateTime::createFromFormat("!Y-m-d", $event_date);
+
+        if (
+            !$dateObject ||
+            $dateObject->format("Y-m-d") !== $event_date
+        ) {
+            $message = "Күнді дұрыс форматта таңдаңыз.";
+            $messageType = "error";
+        }
+    }
+
+    // Басқа тексерулерден өткен жағдайда
+    if ($message === "") {
+
+        // Санаттың бар екенін тексеру
+        $categoryCheck = $pdo->prepare("
+            SELECT id
+            FROM categories
+            WHERE id = :id
+        ");
+
+        $categoryCheck->execute([
+            ":id" => $category_id
         ]);
 
-        $message = "Хабарландыру дерекқорға сақталды!";
+        if (!$categoryCheck->fetch()) {
+
+            $message = "Таңдалған санат табылмады.";
+            $messageType = "error";
+
+        } else {
+
+            try {
+
+                // Дерекқорға қауіпсіз енгізу
+                $stmt = $pdo->prepare("
+                    INSERT INTO reports
+                    (
+                        user_id,
+                        category_id,
+                        title,
+                        description,
+                        type,
+                        location,
+                        event_date
+                    )
+                    VALUES
+                    (
+                        :user_id,
+                        :category_id,
+                        :title,
+                        :description,
+                        :type,
+                        :location,
+                        :event_date
+                    )
+                ");
+
+                $stmt->execute([
+                    ":user_id" => $userId,
+                    ":category_id" => $category_id,
+                    ":title" => $title,
+                    ":description" => $description,
+                    ":type" => $type,
+                    ":location" => $location,
+                    ":event_date" => $event_date !== ""
+                        ? $event_date
+                        : null
+                ]);
+
+                $message = "Хабарландыру сәтті сақталды!";
+                $messageType = "success";
+
+                // CSRF токенін жаңарту
+                $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
+
+                // Өрістерді тазалау
+                $title = "";
+                $description = "";
+                $type = "";
+                $location = "";
+                $event_date = "";
+                $category_id = 0;
+
+            } catch (PDOException $e) {
+
+                error_log("Report creation error: " . $e->getMessage());
+
+                $message = "Хабарландыруды сақтау кезінде қате пайда болды.";
+                $messageType = "error";
+            }
+        }
     }
 }
 
-$categories = $pdo->query(
-    "SELECT id, name FROM categories"
-)->fetchAll(PDO::FETCH_ASSOC);
+// Санаттарды алу
+$categories = $pdo->query("
+    SELECT id, name
+    FROM categories
+    ORDER BY name ASC
+")->fetchAll(PDO::FETCH_ASSOC);
+
 ?>
 
 <?php include __DIR__ . "/includes/header.php"; ?>
 
 <main class="content">
+
     <h1>Хабарландыру қосу</h1>
 
     <p>Жоғалған немесе табылған зат туралы ақпарат қалдырыңыз.</p>
 
     <?php if ($message !== ""): ?>
-        <p>
+
+        <p class="<?= htmlspecialchars($messageType, ENT_QUOTES, "UTF-8") ?>">
             <?= htmlspecialchars($message, ENT_QUOTES, "UTF-8") ?>
         </p>
+
     <?php endif; ?>
 
     <form method="POST" action="create.php">
 
+        <input
+            type="hidden"
+            name="csrf_token"
+            value="<?= htmlspecialchars($_SESSION["csrf_token"], ENT_QUOTES, "UTF-8") ?>"
+        >
+
         <p>
             <label>Заттың атауы:</label>
-            <input type="text" name="title"
-                   required maxlength="200">
+
+            <input
+                type="text"
+                name="title"
+                value="<?= htmlspecialchars($title, ENT_QUOTES, "UTF-8") ?>"
+                required
+                maxlength="200"
+            >
         </p>
 
         <p>
             <label>Түрі:</label>
+
             <select name="type" required>
-                <option value="lost">Жоғалды</option>
-                <option value="found">Табылды</option>
+                <option value="">Түрін таңдаңыз</option>
+
+                <option value="lost" <?= $type === "lost" ? "selected" : "" ?>>
+                    Жоғалды
+                </option>
+
+                <option value="found" <?= $type === "found" ? "selected" : "" ?>>
+                    Табылды
+                </option>
             </select>
         </p>
 
         <p>
             <label>Санаты:</label>
+
             <select name="category_id" required>
                 <option value="">Санатты таңдаңыз</option>
 
                 <?php foreach ($categories as $category): ?>
-                    <option value="<?= (int)$category["id"] ?>">
-                        <?= htmlspecialchars(
-                            $category["name"],
-                            ENT_QUOTES,
-                            "UTF-8"
-                        ) ?>
+
+                    <option
+                        value="<?= (int) $category["id"] ?>"
+                        <?= $category_id === (int) $category["id"] ? "selected" : "" ?>
+                    >
+                        <?= htmlspecialchars($category["name"], ENT_QUOTES, "UTF-8") ?>
                     </option>
+
                 <?php endforeach; ?>
 
             </select>
@@ -102,27 +253,46 @@ $categories = $pdo->query(
 
         <p>
             <label>Сипаттамасы:</label>
-            <textarea name="description" rows="4"></textarea>
+
+            <textarea
+                name="description"
+                rows="4"
+                maxlength="2000"
+            ><?= htmlspecialchars($description, ENT_QUOTES, "UTF-8") ?></textarea>
         </p>
 
         <p>
             <label>Қай жерде?</label>
-            <input type="text" name="location"
-                   required maxlength="255">
+
+            <input
+                type="text"
+                name="location"
+                value="<?= htmlspecialchars($location, ENT_QUOTES, "UTF-8") ?>"
+                required
+                maxlength="255"
+            >
         </p>
 
         <p>
             <label>Күні:</label>
-            <input type="date" name="event_date">
+
+            <input
+                type="date"
+                name="event_date"
+                value="<?= htmlspecialchars($event_date, ENT_QUOTES, "UTF-8") ?>"
+            >
         </p>
 
-        <button type="submit">Хабарландыруды сақтау</button>
+        <button type="submit">
+            Хабарландыруды сақтау
+        </button>
 
     </form>
 
     <p>
         <a href="index.php">← Басты бетке оралу</a>
     </p>
+
 </main>
 
 <?php include __DIR__ . "/includes/footer.php"; ?>
