@@ -4,7 +4,6 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
-// Жүйеге кірмеген пайдаланушыны тексеру
 if (!isset($_SESSION["user_id"])) {
     header("Location: login.php");
     exit;
@@ -14,13 +13,12 @@ require_once __DIR__ . "/config/db.php";
 
 $userId = (int) $_SESSION["user_id"];
 $message = "";
+$messageType = "";
 
-// CSRF токенін жасау
 if (empty($_SESSION["csrf_token"])) {
     $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
 }
 
-// Өңделетін хабарландыру ID
 $id = filter_input(INPUT_GET, "id", FILTER_VALIDATE_INT);
 
 if (!$id || $id < 1) {
@@ -52,8 +50,10 @@ $type = $report["type"];
 $location = $report["location"];
 $event_date = $report["event_date"] ?? "";
 $category_id = (int) $report["category_id"];
+$categorySelection = (string) $category_id;
+$customCategory = "";
 
-// POST сұранысын өңдеу
+// POST сұранысы
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
     $title = trim($_POST["title"] ?? "");
@@ -61,7 +61,14 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $type = $_POST["type"] ?? "";
     $location = trim($_POST["location"] ?? "");
     $event_date = trim($_POST["event_date"] ?? "");
-    $category_id = filter_input(INPUT_POST, "category_id", FILTER_VALIDATE_INT) ?: 0;
+
+    $categorySelection = $_POST["category_id"] ?? "";
+    $customCategory = trim($_POST["custom_category"] ?? "");
+
+    $category_id = filter_var(
+        $categorySelection,
+        FILTER_VALIDATE_INT
+    ) ?: 0;
 
     $csrfToken = $_POST["csrf_token"] ?? "";
 
@@ -72,25 +79,40 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         !hash_equals($_SESSION["csrf_token"], $csrfToken)
     ) {
         $message = "Қауіпсіздік қатесі. Бетті қайта жүктеңіз.";
+        $messageType = "error";
     }
 
-    // Міндетті өрістерді тексеру
+    // Міндетті өрістер
     elseif (
         $title === "" ||
         $location === "" ||
         !in_array($type, ["lost", "found"], true) ||
-        $category_id < 1
+        ($categorySelection !== "other" && $category_id < 1)
     ) {
         $message = "Барлық міндетті өрістерді дұрыс толтырыңыз.";
+        $messageType = "error";
     }
 
-    // Мәтін ұзындығын тексеру
+    // Басқа санатын тексеру
+    elseif (
+        $categorySelection === "other" &&
+        (
+            $customCategory === "" ||
+            mb_strlen($customCategory, "UTF-8") > 100
+        )
+    ) {
+        $message = "Өз санатыңызды дұрыс енгізіңіз (100 таңбаға дейін).";
+        $messageType = "error";
+    }
+
+    // Мәтін ұзындығы
     elseif (
         mb_strlen($title, "UTF-8") > 200 ||
         mb_strlen($description, "UTF-8") > 2000 ||
         mb_strlen($location, "UTF-8") > 255
     ) {
         $message = "Енгізілген мәтіннің ұзындығы рұқсат етілген шектен асты.";
+        $messageType = "error";
     }
 
     // Күнді тексеру
@@ -103,81 +125,131 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             $dateObject->format("Y-m-d") !== $event_date
         ) {
             $message = "Күнді дұрыс форматта таңдаңыз.";
+            $messageType = "error";
         }
     }
 
     if ($message === "") {
 
-        // Санаттың бар-жоғын тексеру
-        $categoryCheck = $pdo->prepare("
-            SELECT id
-            FROM categories
-            WHERE id = :id
-        ");
+        try {
 
-        $categoryCheck->execute([
-            ":id" => $category_id
-        ]);
+            $pdo->beginTransaction();
 
-        if (!$categoryCheck->fetch()) {
+            // Пайдаланушы өз санатын енгізсе
+            if ($categorySelection === "other") {
 
-            $message = "Таңдалған санат табылмады.";
-
-        } else {
-
-            try {
-
-                // Хабарландыруды қауіпсіз жаңарту
-                $updateStmt = $pdo->prepare("
-                    UPDATE reports
-                    SET
-                        category_id = :category_id,
-                        title = :title,
-                        description = :description,
-                        type = :type,
-                        location = :location,
-                        event_date = :event_date
-                    WHERE id = :id AND user_id = :user_id
+                $categoryCheck = $pdo->prepare("
+                    SELECT id
+                    FROM categories
+                    WHERE name = :name
+                    LIMIT 1
                 ");
 
-                $updateStmt->execute([
-                    ":category_id" => $category_id,
-                    ":title" => $title,
-                    ":description" => $description,
-                    ":type" => $type,
-                    ":location" => $location,
-                    ":event_date" => $event_date !== ""
-                        ? $event_date
-                        : null,
-                    ":id" => $id,
-                    ":user_id" => $userId
+                $categoryCheck->execute([
+                    ":name" => $customCategory
                 ]);
 
-                $message = "Хабарландыру сәтті жаңартылды!";
+                $existingCategory = $categoryCheck->fetch(
+                    PDO::FETCH_ASSOC
+                );
 
-                // CSRF токенін жаңарту
-                $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
+                if ($existingCategory) {
 
-                // Жаңартылған деректерді қайта алу
-                $stmt = $pdo->prepare("
-                    SELECT *
-                    FROM reports
-                    WHERE id = :id AND user_id = :user_id
+                    $category_id = (int) $existingCategory["id"];
+
+                } else {
+
+                    $insertCategory = $pdo->prepare("
+                        INSERT INTO categories (name)
+                        VALUES (:name)
+                    ");
+
+                    $insertCategory->execute([
+                        ":name" => $customCategory
+                    ]);
+
+                    $category_id = (int) $pdo->lastInsertId();
+                }
+
+            } else {
+
+                // Таңдалған санатты тексеру
+                $categoryCheck = $pdo->prepare("
+                    SELECT id
+                    FROM categories
+                    WHERE id = :id
                 ");
 
-                $stmt->execute([
-                    ":id" => $id,
-                    ":user_id" => $userId
+                $categoryCheck->execute([
+                    ":id" => $category_id
                 ]);
 
-                $report = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            } catch (PDOException $e) {
-
-                error_log("Report update error: " . $e->getMessage());
-
-                $message = "Деректерді жаңарту кезінде қате пайда болды.";
+                if (!$categoryCheck->fetch()) {
+                    throw new Exception("Санат табылмады.");
+                }
             }
+
+            // Хабарландыруды жаңарту
+            $updateStmt = $pdo->prepare("
+                UPDATE reports
+                SET
+                    category_id = :category_id,
+                    title = :title,
+                    description = :description,
+                    type = :type,
+                    location = :location,
+                    event_date = :event_date
+                WHERE id = :id AND user_id = :user_id
+            ");
+
+            $updateStmt->execute([
+                ":category_id" => $category_id,
+                ":title" => $title,
+                ":description" => $description,
+                ":type" => $type,
+                ":location" => $location,
+                ":event_date" => $event_date !== ""
+                    ? $event_date
+                    : null,
+                ":id" => $id,
+                ":user_id" => $userId
+            ]);
+
+            $pdo->commit();
+
+            $message = "Хабарландыру сәтті жаңартылды!";
+            $messageType = "success";
+
+            $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
+
+            // Жаңартылған деректерді алу
+            $stmt = $pdo->prepare("
+                SELECT *
+                FROM reports
+                WHERE id = :id AND user_id = :user_id
+            ");
+
+            $stmt->execute([
+                ":id" => $id,
+                ":user_id" => $userId
+            ]);
+
+            $report = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            $category_id = (int) $report["category_id"];
+            $categorySelection = (string) $category_id;
+            $customCategory = "";
+
+        } catch (Throwable $e) {
+
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+
+            error_log("Report update error: " . $e->getMessage());
+
+            $message = "Деректерді жаңарту кезінде қате пайда болды.";
+            $messageType = "error";
         }
     }
 }
@@ -198,7 +270,7 @@ $categories = $pdo->query("
     <h1>Хабарландыруды өңдеу</h1>
 
     <?php if ($message !== ""): ?>
-        <p>
+        <p class="<?= htmlspecialchars($messageType, ENT_QUOTES, "UTF-8") ?>">
             <?= htmlspecialchars($message, ENT_QUOTES, "UTF-8") ?>
         </p>
     <?php endif; ?>
@@ -242,7 +314,7 @@ $categories = $pdo->query("
         <p>
             <label>Санаты:</label>
 
-            <select name="category_id" required>
+            <select name="category_id" id="categorySelect" required>
 
                 <?php foreach ($categories as $category): ?>
 
@@ -259,7 +331,25 @@ $categories = $pdo->query("
 
                 <?php endforeach; ?>
 
+                <option value="other">
+                    Басқа
+                </option>
+
             </select>
+        </p>
+
+        <p id="customCategoryBox" style="display:none;">
+
+            <label>Өз санатыңызды жазыңыз:</label>
+
+            <input
+                type="text"
+                name="custom_category"
+                id="customCategory"
+                maxlength="100"
+                placeholder="Мысалы: Көзілдірік, Құлаққап..."
+            >
+
         </p>
 
         <p>
@@ -305,5 +395,24 @@ $categories = $pdo->query("
     </p>
 
 </main>
+
+<script>
+const categorySelect = document.getElementById("categorySelect");
+const customCategoryBox = document.getElementById("customCategoryBox");
+const customCategory = document.getElementById("customCategory");
+
+categorySelect.addEventListener("change", function () {
+
+    if (this.value === "other") {
+        customCategoryBox.style.display = "block";
+        customCategory.required = true;
+    } else {
+        customCategoryBox.style.display = "none";
+        customCategory.required = false;
+        customCategory.value = "";
+    }
+
+});
+</script>
 
 <?php include __DIR__ . "/includes/footer.php"; ?>
