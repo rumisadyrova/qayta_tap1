@@ -4,6 +4,7 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+// Жүйеге кірмеген пайдаланушыны тексеру
 if (!isset($_SESSION["user_id"])) {
     header("Location: login.php");
     exit;
@@ -25,25 +26,53 @@ $category_id = 0;
 $categorySelection = "";
 $customCategory = "";
 
+// CSRF токенін жасау
 if (empty($_SESSION["csrf_token"])) {
     $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
 }
 
+// POST сұранысы
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
-    $title = trim($_POST["title"] ?? "");
-    $description = trim($_POST["description"] ?? "");
-    $type = $_POST["type"] ?? "";
-    $location = trim($_POST["location"] ?? "");
-    $event_date = trim($_POST["event_date"] ?? "");
+    // POST мәліметтерінің мәтін екенін тексеру
+    $title = isset($_POST["title"]) && is_string($_POST["title"])
+        ? trim($_POST["title"])
+        : "";
 
-    $categorySelection = $_POST["category_id"] ?? "";
-    $customCategory = trim($_POST["custom_category"] ?? "");
+    $description = isset($_POST["description"]) && is_string($_POST["description"])
+        ? trim($_POST["description"])
+        : "";
 
-    $category_id = filter_var(
-        $categorySelection,
-        FILTER_VALIDATE_INT
-    ) ?: 0;
+    $type = isset($_POST["type"]) && is_string($_POST["type"])
+        ? $_POST["type"]
+        : "";
+
+    $location = isset($_POST["location"]) && is_string($_POST["location"])
+        ? trim($_POST["location"])
+        : "";
+
+    $event_date = isset($_POST["event_date"]) && is_string($_POST["event_date"])
+        ? trim($_POST["event_date"])
+        : "";
+
+    $categorySelection = isset($_POST["category_id"]) && is_string($_POST["category_id"])
+        ? $_POST["category_id"]
+        : "";
+
+    $customCategory = isset($_POST["custom_category"]) && is_string($_POST["custom_category"])
+        ? trim($_POST["custom_category"])
+        : "";
+
+    $category_id = 0;
+
+    // Санат ID-ін тексеру
+    if (
+        $categorySelection !== "other" &&
+        $categorySelection !== "" &&
+        filter_var($categorySelection, FILTER_VALIDATE_INT) !== false
+    ) {
+        $category_id = (int) $categorySelection;
+    }
 
     $csrfToken = $_POST["csrf_token"] ?? "";
 
@@ -57,7 +86,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $messageType = "error";
     }
 
-    // Міндетті өрістер
+    // Міндетті өрістерді тексеру
     elseif (
         $title === "" ||
         $location === "" ||
@@ -80,7 +109,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $messageType = "error";
     }
 
-    // Мәтін ұзындығы
+    // Мәтін ұзындығын тексеру
     elseif (
         mb_strlen($title, "UTF-8") > 200 ||
         mb_strlen($description, "UTF-8") > 2000 ||
@@ -90,7 +119,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $messageType = "error";
     }
 
-    // Күнді тексеру
+    // Күн форматын тексеру
     elseif ($event_date !== "") {
 
         $dateObject = DateTime::createFromFormat("!Y-m-d", $event_date);
@@ -126,9 +155,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     ":name" => $customCategory
                 ]);
 
-                $existingCategory = $categoryCheck->fetch(
-                    PDO::FETCH_ASSOC
-                );
+                $existingCategory = $categoryCheck->fetch(PDO::FETCH_ASSOC);
 
                 if ($existingCategory) {
 
@@ -208,8 +235,10 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             $message = "Хабарландыру сәтті сақталды!";
             $messageType = "success";
 
+            // CSRF токенін жаңарту
             $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
 
+            // Форманы тазарту
             $title = "";
             $description = "";
             $type = "";
@@ -304,23 +333,27 @@ $categories = $pdo->query("
 
                     <option
                         value="<?= (int) $category["id"] ?>"
-                        <?= $categorySelection == (string)$category["id"] ? "selected" : "" ?>
+                        <?= $categorySelection === (string) $category["id"] ? "selected" : "" ?>
                     >
                         <?= htmlspecialchars($category["name"], ENT_QUOTES, "UTF-8") ?>
                     </option>
 
                 <?php endforeach; ?>
 
-                <option value="other" <?= $categorySelection === "other" ? "selected" : "" ?>>
+                <option
+                    value="other"
+                    <?= $categorySelection === "other" ? "selected" : "" ?>
+                >
                     Басқа
                 </option>
 
             </select>
         </p>
 
-        <p id="customCategoryBox"
-           style="display: <?= $categorySelection === "other" ? "block" : "none" ?>;">
-
+        <p
+            id="customCategoryBox"
+            style="display: <?= $categorySelection === "other" ? "block" : "none" ?>;"
+        >
             <label>Өз санатыңызды жазыңыз:</label>
 
             <input
