@@ -1,9 +1,11 @@
+
 <?php
 
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+// Жүйеге кірмеген пайдаланушыны тексеру
 if (!isset($_SESSION["user_id"])) {
     header("Location: login.php");
     exit;
@@ -15,10 +17,12 @@ $userId = (int) $_SESSION["user_id"];
 $message = "";
 $messageType = "";
 
+// CSRF токенін жасау
 if (empty($_SESSION["csrf_token"])) {
     $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
 }
 
+// Хабарландыру ID-ін тексеру
 $id = filter_input(INPUT_GET, "id", FILTER_VALIDATE_INT);
 
 if (!$id || $id < 1) {
@@ -47,7 +51,7 @@ if (!$report) {
 $title = $report["title"];
 $description = $report["description"] ?? "";
 $type = $report["type"];
-$location = $report["location"];
+$location = $report["location"] ?? "";
 $event_date = $report["event_date"] ?? "";
 $category_id = (int) $report["category_id"];
 $categorySelection = (string) $category_id;
@@ -56,21 +60,41 @@ $customCategory = "";
 // POST сұранысы
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
-    $title = trim($_POST["title"] ?? "");
-    $description = trim($_POST["description"] ?? "");
-    $type = $_POST["type"] ?? "";
-    $location = trim($_POST["location"] ?? "");
-    $event_date = trim($_POST["event_date"] ?? "");
+    // POST мәліметтерінің мәтін екенін тексеру
+    $title = isset($_POST["title"]) && is_string($_POST["title"])
+        ? trim($_POST["title"])
+        : "";
 
-    $categorySelection = $_POST["category_id"] ?? "";
-    $customCategory = trim($_POST["custom_category"] ?? "");
+    $description = isset($_POST["description"]) && is_string($_POST["description"])
+        ? trim($_POST["description"])
+        : "";
+
+    $type = isset($_POST["type"]) && is_string($_POST["type"])
+        ? $_POST["type"]
+        : "";
+
+    $location = isset($_POST["location"]) && is_string($_POST["location"])
+        ? trim($_POST["location"])
+        : "";
+
+    $event_date = isset($_POST["event_date"]) && is_string($_POST["event_date"])
+        ? trim($_POST["event_date"])
+        : "";
+
+    $categorySelection = isset($_POST["category_id"]) && is_string($_POST["category_id"])
+        ? $_POST["category_id"]
+        : "";
+
+    $customCategory = isset($_POST["custom_category"]) && is_string($_POST["custom_category"])
+        ? trim($_POST["custom_category"])
+        : "";
 
     $category_id = 0;
 
     // Санат ID-ін тексеру
     if (
         $categorySelection !== "other" &&
-        is_scalar($categorySelection) &&
+        $categorySelection !== "" &&
         filter_var($categorySelection, FILTER_VALIDATE_INT) !== false
     ) {
         $category_id = (int) $categorySelection;
@@ -88,7 +112,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $messageType = "error";
     }
 
-    // Міндетті өрістер
+    // Міндетті өрістерді тексеру
     elseif (
         $title === "" ||
         $location === "" ||
@@ -114,7 +138,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $messageType = "error";
     }
 
-    // Мәтін ұзындығы
+    // Мәтін ұзындығын тексеру
     elseif (
         mb_strlen($title, "UTF-8") > 200 ||
         mb_strlen($description, "UTF-8") > 2000 ||
@@ -124,7 +148,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $messageType = "error";
     }
 
-    // Күнді тексеру
+    // Күн форматын тексеру
     elseif ($event_date !== "") {
 
         $dateObject = DateTime::createFromFormat("!Y-m-d", $event_date);
@@ -159,9 +183,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     ":name" => $customCategory
                 ]);
 
-                $existingCategory = $categoryCheck->fetch(
-                    PDO::FETCH_ASSOC
-                );
+                $existingCategory = $categoryCheck->fetch(PDO::FETCH_ASSOC);
 
                 if ($existingCategory) {
 
@@ -230,6 +252,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             $message = "Хабарландыру сәтті жаңартылды!";
             $messageType = "success";
 
+            // CSRF токенін жаңарту
             $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
 
             // Жаңартылған деректерді алу
@@ -246,14 +269,16 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
             $report = $stmt->fetch(PDO::FETCH_ASSOC);
 
-            $title = $report["title"];
-            $description = $report["description"] ?? "";
-            $type = $report["type"];
-            $location = $report["location"];
-            $event_date = $report["event_date"] ?? "";
-            $category_id = (int) $report["category_id"];
-            $categorySelection = (string) $category_id;
-            $customCategory = "";
+            if ($report) {
+                $title = $report["title"];
+                $description = $report["description"] ?? "";
+                $type = $report["type"];
+                $location = $report["location"] ?? "";
+                $event_date = $report["event_date"] ?? "";
+                $category_id = (int) $report["category_id"];
+                $categorySelection = (string) $category_id;
+                $customCategory = "";
+            }
 
         } catch (Throwable $e) {
 
@@ -316,7 +341,6 @@ $categories = $pdo->query("
             <label>Түрі:</label>
 
             <select name="type" required>
-
                 <option value="lost" <?= $type === "lost" ? "selected" : "" ?>>
                     Жоғалды
                 </option>
@@ -324,7 +348,6 @@ $categories = $pdo->query("
                 <option value="found" <?= $type === "found" ? "selected" : "" ?>>
                     Табылды
                 </option>
-
             </select>
         </p>
 
@@ -339,11 +362,7 @@ $categories = $pdo->query("
                         value="<?= (int) $category["id"] ?>"
                         <?= $category_id === (int) $category["id"] ? "selected" : "" ?>
                     >
-                        <?= htmlspecialchars(
-                            $category["name"],
-                            ENT_QUOTES,
-                            "UTF-8"
-                        ) ?>
+                        <?= htmlspecialchars($category["name"], ENT_QUOTES, "UTF-8") ?>
                     </option>
 
                 <?php endforeach; ?>
@@ -362,7 +381,6 @@ $categories = $pdo->query("
             id="customCategoryBox"
             style="display: <?= $categorySelection === "other" ? "block" : "none" ?>;"
         >
-
             <label>Өз санатыңызды жазыңыз:</label>
 
             <input
@@ -374,7 +392,6 @@ $categories = $pdo->query("
                 placeholder="Мысалы: Көзілдірік, Құлаққап..."
                 <?= $categorySelection === "other" ? "required" : "" ?>
             >
-
         </p>
 
         <p>
